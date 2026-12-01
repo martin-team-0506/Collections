@@ -15,16 +15,27 @@
   button:disabled { background: #e7e4ee; color: #585367; cursor: default; }
   input { width: 9em; border: 1px solid #777384; }
   .actions { display: flex; gap: .6em; flex-wrap: wrap; align-items: center; }
+  [hidden] { display: none !important; }
+  button[aria-pressed="true"] { background: #34206f; outline: 3px solid #a993ff; }
+  video { display: block; width: min(100%, 320px); border-radius: 14px; transform: scaleX(-1); }
+  #clash { text-align: center; padding: .9rem; background: #f2eaff; border-radius: 16px; font-size: clamp(1.5rem, 6vw, 3rem); }
+  #clash span { display: inline-block; margin-inline: .25em; }
+  #clash.clashing span:first-child { animation: impact-left .9s ease both; }
+  #clash.clashing span:last-child { animation: impact-right .9s ease both; }
+  #clash.champion { background: #fff0b3; }
+  @keyframes impact-left { from { transform: translateX(-48px) rotate(-25deg); } 70% { transform: translateX(10px) scale(1.22); } }
+  @keyframes impact-right { from { transform: translateX(48px) rotate(25deg); } 70% { transform: translateX(-10px) scale(1.22); } }
+  @media (prefers-reduced-motion: reduce) { #clash span { animation: none !important; } }
   #score { font-size: 1.4rem; font-weight: 700; }
   #status { min-height: 1.6em; color: #473091; }
 </style>
-<script type="module" src="rps-duel.js"></script>
+<script type="module" src="rps-duel.js?v=2"></script>
 </head>
 <body>
 <main data-server="https://martin-rps-duel.onrender.com">
   <a href="Rock-paper-scissors.html">← 回模式選單</a>
   <h1>剪刀石頭布｜雙人連線對戰</h1>
-  <p>一人建立房間，另一人輸入房號加入。雙方出拳後一起揭曉，先拿五勝就獲勝。</p>
+  <p>一人建立房間，另一人輸入房號加入。雙方出拳後一起揭曉，先取得五勝且領先者獲勝。</p>
   <div id="lobby">
     <button id="create" type="button">建立房間</button>
     <form id="join" class="actions">
@@ -36,11 +47,25 @@
   <section id="arena" hidden aria-labelledby="room">
     <h2 id="room"></h2>
     <p id="score"></p>
+    <div id="equipment" hidden>
+      <p>每回合最多使用一件裝備。先選裝備，再出拳。</p>
+      <div class="actions" role="group" aria-label="本回合裝備">
+        <button type="button" data-gear="none">空手</button>
+        <button type="button" data-gear="glove">🧤 幸運手套</button>
+        <button type="button" data-gear="glasses">👓 洞察眼鏡</button>
+        <button type="button" data-gear="hammer">🔨 狂暴之錘</button>
+      </div>
+      <p id="gearHint"></p>
+    </div>
     <div class="actions">
       <button type="button" data-choice="scissors">✌️ 剪刀</button>
       <button type="button" data-choice="rock">✊ 石頭</button>
       <button type="button" data-choice="paper">✋ 布</button>
     </div>
+    <p><button id="cameraButton" type="button">📷 開啟手勢出拳</button></p>
+    <video id="gesturePreview" playsinline muted hidden></video>
+    <p id="gestureFeedback" role="status"></p>
+    <div id="clash" hidden aria-hidden="true"><span></span> ⚡ <span></span></div>
     <p id="result" aria-live="polite"></p>
     <div class="actions">
       <button id="next" type="button" hidden>下一回合</button>

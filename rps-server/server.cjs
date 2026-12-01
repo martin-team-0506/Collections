@@ -22,6 +22,7 @@ function publish(room) {
       count: room.players.length,
       round: room.round,
       score: room.score,
+      streaks: room.streaks,
       ready: room.moves.map(Boolean),
       next: room.next,
       result: room.result
@@ -47,7 +48,7 @@ io.on('connection', socket => {
     if (code === '') {
       if (rooms.size >= 500) return ack('房間已達上限，請稍後再試。');
       do { code = String(randomInt(100000, 1000000)); } while (rooms.has(code));
-      room = { code, players: [], score: [0, 0], moves: [null, null], next: [false, false], round: 1, result: null };
+      room = { code, players: [], score: [0, 0], streaks: [0, 0], gear: [null, null], moves: [null, null], next: [false, false], round: 1, result: null };
       rooms.set(code, room);
     } else {
       room = rooms.get(code);
@@ -60,17 +61,28 @@ io.on('connection', socket => {
     publish(room);
   });
 
-  socket.on('move', (round, choice) => {
+  socket.on('move', (round, choice, gear = 'none') => {
     const room = rooms.get(socket.data.code);
     if (!room || room.players.length !== 2 || room.result || round !== room.round) return;
     const seat = room.players.indexOf(socket);
     if (room.moves[seat] || typeof choice !== 'string' || !Object.hasOwn(beats, choice)) return;
+    if (!['none', 'glove', 'glasses', 'hammer'].includes(gear)) return;
+    if (gear === 'hammer' && room.streaks[seat] < 2) return;
     room.moves[seat] = choice;
+    room.gear[seat] = gear;
     if (room.moves.every(Boolean)) {
       const [first, second] = room.moves;
       const winner = first === second ? null : Number(beats[first] !== second);
-      if (winner !== null) room.score[winner]++;
-      room.result = { moves: room.moves, winner, final: room.score.includes(5) };
+      const points = room.gear.map((own, i) => {
+        if (winner === null) return Number(own === 'glasses' || own === 'hammer');
+        return Number(winner === i && !['glove', 'hammer'].includes(room.gear[1 - i]));
+      });
+      room.score = room.score.map((score, i) => score + points[i]);
+      room.streaks = room.streaks.map((streak, i) => winner === null || winner === i ? 0 : streak + 1);
+      const champion = Math.max(...room.score) >= 5 && room.score[0] !== room.score[1]
+        ? Number(room.score[1] > room.score[0])
+        : null;
+      room.result = { moves: room.moves, gear: room.gear, points, winner, champion, final: champion !== null };
     }
     publish(room);
   });
@@ -80,9 +92,13 @@ io.on('connection', socket => {
     if (!room?.result || room.round !== round) return;
     room.next[room.players.indexOf(socket)] = true;
     if (room.next.every(Boolean)) {
-      if (room.result.final) room.score = [0, 0];
+      if (room.result.final) {
+        room.score = [0, 0];
+        room.streaks = [0, 0];
+      }
       room.round++;
       room.moves = [null, null];
+      room.gear = [null, null];
       room.next = [false, false];
       room.result = null;
     }

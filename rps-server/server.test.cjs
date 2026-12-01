@@ -70,6 +70,31 @@ test('two players share round results and can play again', { timeout: 8000 }, as
     if (round === 6) assert.deepEqual(state.score, [0, 0]);
   }
 
+  assert.deepEqual((await playGearRound(7, 'rock', 'paper', 'glove', 'none')).score, [0, 0]);
+  const secondLoss = await playGearRound(8, 'rock', 'paper', 'none', 'none');
+  assert.deepEqual(secondLoss.streaks, [2, 0]);
+  const equippedTie = await playGearRound(9, 'rock', 'rock', 'hammer', 'glasses');
+  assert.deepEqual(equippedTie.result.points, [1, 1]);
+  assert.deepEqual(equippedTie.result.gear, ['hammer', 'glasses']);
+  assert.deepEqual(equippedTie.streaks, [0, 0]);
+
+  async function playGearRound(round, firstMove, secondMove, firstGear, secondGear) {
+    const locked = Promise.all([snapshot(first), snapshot(second)]);
+    first.emit('move', round, firstMove, firstGear);
+    for (const state of await locked) assert.equal(state.result, null);
+    const revealed = Promise.all([snapshot(first), snapshot(second)]);
+    second.emit('move', round, secondMove, secondGear);
+    const [state, peer] = await revealed;
+    assert.deepEqual(state.result, peer.result);
+    const waiting = Promise.all([snapshot(first), snapshot(second)]);
+    first.emit('next', round);
+    await waiting;
+    const advanced = Promise.all([snapshot(first), snapshot(second)]);
+    second.emit('next', round);
+    await advanced;
+    return state;
+  }
+
   const closed = once(second, 'closed');
   first.disconnect();
   await closed;
