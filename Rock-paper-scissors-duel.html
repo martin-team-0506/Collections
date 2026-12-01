@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>剪刀石頭布｜雙人對戰</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 1rem/1.6 system-ui, sans-serif; color: #202344; background: #ebeaff; }
+  main { width: min(680px, 100% - 32px); margin: 32px auto; padding: clamp(16px, 5vw, 36px); border-radius: 24px; background: #fff; }
+  h1 { margin-block: .4em 0; font-size: clamp(1.5rem, 5vw, 2.35rem); }
+  a { color: #473091; }
+  button, input { font: inherit; padding: .65em .9em; border-radius: 12px; }
+  button { background: #5237a3; color: #fff; border: 0; cursor: pointer; }
+  button:disabled { background: #e7e4ee; color: #585367; cursor: default; }
+  input { width: 9em; border: 1px solid #777384; }
+  .actions { display: flex; gap: .6em; flex-wrap: wrap; align-items: center; }
+  #score { font-size: 1.4rem; font-weight: 700; }
+  #status { min-height: 1.6em; color: #473091; }
+</style>
+<script type="module" src="rps-duel.js"></script>
+</head>
+<body>
+<main data-server="https://martin-rps-duel.onrender.com">
+  <a href="Rock-paper-scissors.html">← 回模式選單</a>
+  <h1>剪刀石頭布｜雙人對戰</h1>
+  <p>一人建立房間，另一人輸入房號加入。雙方出拳後一起揭曉，先拿五勝就獲勝。</p>
+  <div id="lobby">
+    <button id="create" type="button">建立房間</button>
+    <form id="join" class="actions">
+      <label for="code">房號</label>
+      <input id="code" type="text" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" required>
+      <button type="submit">加入房間</button>
+    </form>
+  </div>
+  <section id="arena" hidden aria-labelledby="room">
+    <h2 id="room"></h2>
+    <p id="score"></p>
+    <div class="actions">
+      <button type="button" data-choice="scissors">✌️ 剪刀</button>
+      <button type="button" data-choice="rock">✊ 石頭</button>
+      <button type="button" data-choice="paper">✋ 布</button>
+    </div>
+    <p id="result" aria-live="polite"></p>
+    <div class="actions">
+      <button id="next" type="button" hidden>下一回合</button>
+      <button id="leave" type="button">離開房間</button>
+    </div>
+  </section>
+  <p id="status" role="status"></p>
+</main>
+</body>
+</html>
