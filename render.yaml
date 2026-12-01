@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: martin-rps-duel
+    runtime: node
+    plan: free
+    rootDir: rps-server
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: PAGES_ORIGIN
+        value: https://martin-team-0506.github.io
