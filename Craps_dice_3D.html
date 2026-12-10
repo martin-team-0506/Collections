@@ -1,0 +1,165 @@
+<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>魔法雙骰｜微光冒險島 3D</title><style>
+*{box-sizing:border-box}body{margin:0;background:#102b39;color:#f8f3df;font:16px system-ui}main{max-width:1200px;margin:auto;padding:16px}header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap}h1{font-size:clamp(22px,4vw,36px);margin:8px 0}a{color:#ffd58b}small{color:#b9d4d8}button,select,input{font:inherit;border-radius:9px;padding:10px;border:1px solid #547c85}button{background:#f5c66c;color:#292317;font-weight:bold;cursor:pointer}button:disabled{opacity:.45;cursor:default}input,select{background:#eaf4ef;color:#17343e;max-width:100%}.layout{display:grid;grid-template-columns:2fr 1fr;gap:12px}.panel{background:#1b414d;border:1px solid #42636a;border-radius:15px;padding:12px;margin:10px 0}#view{height:clamp(340px,60vw,650px);position:relative;overflow:hidden;border-radius:12px;background:#70b7c4}#view canvas,#tray canvas{display:block;width:100%;height:100%;touch-action:none}#tray{height:220px;background:#27464c;border-radius:12px;overflow:hidden}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.stats{display:grid;grid-template-columns:1fr 1fr;gap:8px}.stats div{background:#254f5a;padding:10px;border-radius:8px}progress{width:100%;accent-color:#f5c66c}#log{max-height:250px;overflow:auto;font-size:14px}#log p{border-bottom:1px solid #42636a;padding-bottom:7px}#roll{width:100%;font-size:20px;margin-top:8px}#bag button{margin:4px}#tile{min-height:54px}dialog{max-width:90vw;background:#1b414d;color:white;border:1px solid #f5c66c;border-radius:12px} @media(max-width:760px){.layout{grid-template-columns:1fr}#view{height:390px}}
+</style><main><header><div><small>THREE.JS × RAPIER · 3D BETA</small><h1>魔法雙骰：微光冒險島</h1></div><a href="Craps_dice.html">返回原版 2D</a></header><div class="panel row"><input id="name" placeholder="冒險者暱稱" maxlength="24"><select id="character"><option value="fox">小狐狸</option><option value="pikachu">皮卡丘</option><option value="mario">瑪莉歐</option></select><select id="luck"></select><button id="start" disabled>開始新冒險</button><span id="load">載入 3D 引擎中…</span></div><div class="layout"><section class="panel"><div class="row"><strong>36 格環島棋盤</strong><button id="resetCam">重設視角</button><small>拖曳旋轉・雙指縮放・點選地形</small></div><div id="view"></div><p id="tile">點選任一地格查看規則。</p><div class="stats"><div id="p0">玩家</div><div id="p1">藍寶</div></div></section><section class="panel"><strong>雙骰競技場</strong><p><small>左側：玩家雙骰　右側：藍寶雙骰</small></p><div id="tray"></div><p id="dice">等待出發</p><button id="roll" disabled>🎲 擲出雙骰</button><h3 id="result">選擇幸運骰子開始</h3><div id="status"></div><h3>裝備背包</h3><div id="bag"></div><h3>冒險紀錄</h3><div id="log"></div></section></div><small>本測試版沿用原版規則，骰面由規則核心決定；Rapier 模擬翻滾、重力與碰撞，最後校正至結算點數。需要網路載入引擎。</small></main><script>
+/* 豹子大富翁：可獨立驗證的遊戲規則。距離是唯一位置來源，避免跨圈錯亂。 */
+(function(root){
+'use strict';
+const LENGTH=36, GOAL=72;
+const EQUIPMENT=[
+{id:'parking',name:'免費停車券',icon:'🎫',type:'passive',desc:'抵消一次停車場暫停。'},
+{id:'boots',name:'防滑登山鞋',icon:'🥾',type:'passive',desc:'抵消一次沼澤後退。'},
+{id:'vip',name:'高鐵 VIP 車票',icon:'🎟️',type:'passive',desc:'抵消第30格遣返，改前進2格。'},
+{id:'steal',name:'奪取裝備卡',icon:'🥷',type:'active',desc:'隨機奪取對手一張裝備。'},
+{id:'turtle',name:'重裝烏龜殼',icon:'🐢',type:'active',desc:'對手下次能移動的勝回合只能前進1格。'},
+{id:'shield',name:'金鐘罩',icon:'🛡️',type:'passive',desc:'擋下機會卡的命運交錯或暗箭傷人一次。'},
+{id:'tow',name:'強制拖吊',icon:'🚓',type:'active',desc:'將對手送至同一圈第9格，並觸發停車場。'},
+{id:'destroy',name:'衰神降臨',icon:'💥',type:'active',desc:'銷毀對手的所有裝備。'},
+{id:'scarecrow',name:'替身草人',icon:'🎎',type:'passive',desc:'迷宮或黑洞的退步改由對手承受一次。'},
+{id:'more',name:'多多益善',icon:'🎁',type:'active',desc:'立即再抽一張裝備卡。'}];
+const CHANCES=[
+{name:'命運交錯',icon:'🔄',desc:'雙方互換完整位置，包含圈數。'},
+{name:'神仙顯靈',icon:'✨',desc:'立即前進5格。'},
+{name:'踩到香蕉皮',icon:'🍌',desc:'立即後退3格。'},
+{name:'背後靈',icon:'👻',desc:'若落後，追上對手所在位置。'},
+{name:'暗箭傷人',icon:'🏹',desc:'讓對手後退4格。'},
+{name:'天降補給',icon:'🎁',desc:'立即抽取一張裝備卡。'},
+{name:'時光倒流',icon:'⏳',desc:'雙方回到本回合開始時的位置，含圈數。'},
+{name:'衝刺爆發',icon:'⚡',desc:'立即再前進3格。'},
+{name:'疲勞轟炸',icon:'💤',desc:'對手下次能移動的勝回合步數減半，最少1格。'},
+{name:'幸運之神',icon:'🍀',desc:'下回合擲骰，總點數額外加3。'}];
+const TILE_TYPES={
+start:{name:'起點',icon:'🏁',color:'start',desc:'順時針出發，每圈36格，累積72格即獲勝。'},
+plain:{name:'青青草原',icon:'🌱',color:'plain',desc:'安全平地，好好欣賞風景。'},
+fountain:{name:'許願池',icon:'⛲',color:'water',desc:'隨機贈予玩家魔法紫、星空藍、勇氣紅或幸運金之一，各25%機率；從下一回合生效，取代舊效果並重新計時。電腦無效。'},
+fate:{name:'命運',icon:'🎒',color:'fate',desc:'隨機獲得1張裝備，主動卡每回合可用1張；被動卡自動消耗。'},
+chance:{name:'機會',icon:'🃏',color:'chance',desc:'隨機抽取10種機會卡之一。'},
+metro:{name:'捷運站',icon:'🚇',color:'water',desc:'第5格前進3格；第19格前進2格。'},
+swamp:{name:'沼澤',icon:'🪷',color:'swamp',desc:'第7、16格退3格，第29格退5格；登山鞋可抵消。'},
+parking:{name:'停車場',icon:'🅿️',color:'parking',desc:'下次獲勝暫停移動1次；免費停車券可抵消。'},
+door:{name:'任意門',icon:'🚪',color:'fate',desc:'傳送至本圈第1、4、8、13、17或21格。'},
+rest:{name:'休息站',icon:'☕',color:'chance',desc:'下次能移動的勝回合額外前進2格，可累加。'},
+rail:{name:'高鐵站',icon:'🚄',color:'water',desc:'第18格直達同圈第30格，不再觸發遣返。'},
+return:{name:'驗票站',icon:'🎫',color:'parking',desc:'第30格遣返同圈第18格；VIP車票可改前進2格。'},
+maze:{name:'迷宮',icon:'🌀',color:'mystery',desc:'後退7格，替身草人可讓對手承受。'},
+blackhole:{name:'黑洞',icon:'🌌',color:'mystery',desc:'退回本圈第1格，替身草人可讓對手退32格。'}};
+const CELL_KEYS=['start','plain','fountain','chance','plain','metro','fate','swamp','plain','parking','fountain','door','fate','plain','rest','chance','swamp','plain','rail','metro','maze','plain','fate','fate','plain','chance','fountain','parking','plain','swamp','return','fate','rest','blackhole','chance','plain'];
+const LUCKY_DICE={
+purple:{name:'魔法紫',icon:'💜',rounds:3,desc:'接下來3回合，玩家其中一顆骰子保證6點，另一顆隨機。'},
+blue:{name:'星空藍',icon:'💙',rounds:1,desc:'接下來1回合，玩家必定擲出豹子，點數仍隨機。'},
+red:{name:'勇氣紅',icon:'❤️',rounds:1,desc:'接下來1回合，若電腦獲勝，抵銷該勝場，電腦不前進。'},
+gold:{name:'幸運金',icon:'💛',rounds:3,desc:'接下來3回合，電腦若擲出豹子，持續重擲兩顆直到不是豹子。'}};
+function compare(a,b,ab=0,bb=0){const ad=a[0]===a[1],bd=b[0]===b[1];const as=a[0]+a[1]+ab,bs=b[0]+b[1]+bb;return ad!==bd?(ad?1:-1):Math.sign(as-bs);}
+// 右下角起點：底邊向左、左邊向上、頂邊向右、右邊向下，沿外圈順時針。
+function coordinate(i){if(i<=9)return {r:9,c:9-i};if(i<=18)return {r:18-i,c:0};if(i<=27)return {r:0,c:i-18};return {r:i-27,c:9};}
+function person(id,name){return {id,name,distance:0,equipment:[],paused:false,bonus:0,exhausted:false,turtle:false,luckyGod:false,luckyDice:{type:null,rounds:0},wins:0,doubles:0};}
+class Game{
+ constructor(name='冒險者',rng=Math.random,startingLuck=null){this.rng=rng;this.players=[person(0,name),person(1,'藍寶機器人')];this.round=1;this.draws=0;this.protected=0;this.over=false;this.winner=null;this.activeUsed=false;this.history=[0,0];this.events=[];this.lastDice=null;if(LUCKY_DICE[startingLuck])this.grantLucky(startingLuck,'start');}
+ random(n){return Math.min(n-1,Math.max(0,Math.floor(this.rng()*n)));}
+ die(){return 1+this.random(6);}
+ emit(text,type='info',extra={}){this.events.push({text,type,positions:this.players.map(p=>p.distance),...extra});}
+ has(p,id){return p.equipment.includes(id);}
+ consume(p,id){const i=p.equipment.indexOf(id);if(i<0)return false;p.equipment.splice(i,1);this.emit(`${p.name} 使用【${EQUIPMENT.find(e=>e.id===id).name}】。`,'equipment');return true;}
+ checkFinish(p){if(p.distance>=GOAL&&!this.over){this.over=true;this.winner=p.id;this.emit(`🏆 ${p.name} 率先完成兩圈！`,'finish');}}
+ move(p,steps){if(this.over)return;const from=p.distance;p.distance=Math.max(0,Math.min(GOAL,from+steps));this.emit(`${p.name} ${steps<0?'後退':'前進'} ${Math.abs(p.distance-from)} 格。`,'move',{mover:p.id,from,to:p.distance});this.checkFinish(p);}
+ teleport(p,to,label){if(this.over)return;const from=p.distance;p.distance=Math.max(0,Math.min(GOAL,to));this.emit(`${p.name} ${label}，抵達第 ${p.distance%36} 格。`,'teleport',{mover:p.id,from,to:p.distance});this.checkFinish(p);}
+ drawEquipment(p){const card=EQUIPMENT[this.random(EQUIPMENT.length)];p.equipment.push(card.id);this.emit(`${p.name} 獲得 ${card.icon}【${card.name}】：${card.desc}`,'equipment');}
+ useActive(id,cardId){if(this.over||(id===0&&this.activeUsed))return false;const p=this.players[id],o=this.players[1-id];const card=EQUIPMENT.find(x=>x.id===cardId);if(!card||card.type!=='active'||!this.has(p,cardId))return false;
+ this.consume(p,cardId);if(id===0)this.activeUsed=true;
+ switch(cardId){
+ case 'steal':if(o.equipment.length){const k=this.random(o.equipment.length);const stolen=o.equipment.splice(k,1)[0];p.equipment.push(stolen);this.emit(`${p.name} 奪得【${EQUIPMENT.find(e=>e.id===stolen).name}】。`,'equipment');}else this.emit('對手背包是空的，沒有裝備可奪取。');break;
+ case 'turtle':o.turtle=true;this.emit(`${o.name} 下次能移動的勝回合只能前進1格。`,'warning');break;
+ case 'tow':this.teleport(o,Math.floor(o.distance/36)*36+9,'被拖吊');this.parking(o);break;
+ case 'destroy':o.equipment=[];this.emit(`${o.name} 所有裝備已銷毀。`,'warning');break;
+ case 'more':this.drawEquipment(p);break;}
+ return true;}
+ parking(p){if(!this.consume(p,'parking')){p.paused=true;this.emit(`${p.name} 下次獲勝暫停移動一次。`,'warning');}}
+ chance(p,index){const o=this.players[1-p.id],card=CHANCES[index];this.emit(`${p.name} 抽到 ${card.icon}【${card.name}】：${card.desc}`,'chance');
+ if([0,4].includes(index)&&this.consume(o,'shield')){this.emit('金鐘罩抵擋了這次負面機會！','equipment');return;}
+ switch(index){
+ case 0:{const a=p.distance,b=o.distance;p.distance=b;o.distance=a;this.emit('命運交錯！雙方交換位置與圈數。','teleport');break;}
+ case 1:this.move(p,5);break;
+ case 2:this.move(p,-3);break;
+ case 3:if(p.distance<o.distance)this.teleport(p,o.distance,'追上對手');else this.emit('目前沒有落後，位置不變。');break;
+ case 4:this.move(o,-4);break;
+ case 5:this.drawEquipment(p);break;
+ case 6:this.players.forEach((x,i)=>x.distance=this.history[i]);this.emit('時間倒流！雙方回到本回合開始時的位置。','teleport');break;
+ case 7:this.move(p,3);break;
+ case 8:o.exhausted=true;this.emit(`${o.name} 受到疲勞影響。`,'warning');break;
+ case 9:p.luckyGod=true;this.emit(`${p.name} 下回合總點數 +3。`,'equipment');break;}}
+ cellEvent(p){if(this.over)return;const o=this.players[1-p.id],cell=p.distance%36,base=Math.floor(p.distance/36)*36,key=CELL_KEYS[cell];this.emit(`${p.name} 停在第 ${cell} 格：${TILE_TYPES[key].icon} ${TILE_TYPES[key].name}。`,'tile');
+ switch(key){
+ case 'fountain':if(p.id===0){const types=Object.keys(LUCKY_DICE);this.grantLucky(types[this.random(types.length)],'fountain');}else this.emit('許願池只回應玩家；電腦沒有加成。');break;
+ case 'fate':this.drawEquipment(p);break;
+ case 'chance':this.chance(p,this.random(CHANCES.length));break;
+ case 'metro':this.move(p,cell===5?3:2);break;
+ case 'swamp':if(!this.consume(p,'boots'))this.move(p,cell===29?-5:-3);break;
+ case 'parking':this.parking(p);break;
+ case 'door':this.teleport(p,base+[1,4,8,13,17,21][this.random(6)],'穿越任意門');break;
+ case 'rest':p.bonus+=2;this.emit(`${p.name} 休息充電，下次能移動的勝回合 +${p.bonus} 格。`,'equipment');break;
+ case 'rail':this.teleport(p,base+30,'搭高鐵');break;
+ case 'return':if(this.consume(p,'vip'))this.move(p,2);else this.teleport(p,base+18,'未購票遣返');break;
+ case 'maze':case 'blackhole':{const penalty=cell===20?-7:-32;if(this.consume(p,'scarecrow'))this.move(o,penalty);else this.move(p,penalty);break;}
+ default:break;
+ }}
+ // 出發自選；許願池只由cellEvent抽出隨機類型，再統一替換與重設回合數。
+ grantLucky(type,source){if(this.over||!LUCKY_DICE[type])return false;const card=LUCKY_DICE[type];this.players[0].luckyDice={type,rounds:card.rounds};const text=source==='start'?`${card.icon} 出發裝備【${card.name}】，從第1回合開始生效，共 ${card.rounds} 回合。`:`⛲ 許願池隨機贈予 ${card.icon}【${card.name}】！從下一回合生效，共 ${card.rounds} 回合，取代原效果並重新計時。`;this.emit(text,source==='start'?'equipment':'wish',{luckyType:type,luckyRounds:card.rounds});return true;}
+ play(){if(this.over)return null;this.events=[];const round=this.round,p=this.players[0],c=this.players[1];
+ // 電腦在每回合以50%機率使用一張主動裝備；玩家在擲骰前手動選擇。
+ const active=c.equipment.filter(id=>EQUIPMENT.find(e=>e.id===id).type==='active');if(active.length&&this.rng()<0.5)this.useActive(1,active[this.random(active.length)]);
+ let a=[this.die(),this.die()],b=[this.die(),this.die()];
+ const luckyType=p.luckyDice.rounds>0?p.luckyDice.type:null;
+ if(luckyType==='purple'){a[0]=6;this.emit('魔法紫：一顆骰子固定6點。','equipment');}
+ if(luckyType==='blue'){a[1]=a[0];this.emit('星空藍：本回合保證豹子。','equipment');}
+ if(luckyType==='gold'){let n=0;while(b[0]===b[1]&&n<100){b=[this.die(),this.die()];n++;}if(b[0]===b[1]){const all=[];for(let i=1;i<=6;i++)for(let j=1;j<=6;j++)if(i!==j)all.push([i,j]);b=all[this.random(30)];}if(n)this.emit(`幸運金：電腦豹子已重擲 ${n} 次，採用非豹子結果。`,'equipment');}
+ const pb=p.luckyGod?3:0,cb=c.luckyGod?3:0;p.luckyGod=false;c.luckyGod=false;
+ if(pb)this.emit(`${p.name} 幸運加成：總點數 +3。`,'equipment');if(cb)this.emit('電腦幸運加成：總點數 +3。','equipment');
+ const result=compare(a,b,pb,cb),totals=[a[0]+a[1]+pb,b[0]+b[1]+cb];
+ if(a[0]===a[1])p.doubles++;if(b[0]===b[1])c.doubles++;
+ this.lastDice={a,b,pb,cb,result,totals,round,luckyType};this.emit(`第 ${round} 回合｜${p.name} ${a.join('、')}（${totals[0]}點）／電腦 ${b.join('、')}（${totals[1]}點）。`,'dice');
+ // 依Python規則，每個對決回合都消耗1次（含平手、停車與保護）。落點新取得的效果留給下一回合。
+ if(luckyType){p.luckyDice.rounds--;this.emit(`${LUCKY_DICE[luckyType].icon} ${LUCKY_DICE[luckyType].name} 已使用1回合，剩餘 ${p.luckyDice.rounds} 回合。`,'equipment');if(p.luckyDice.rounds===0)p.luckyDice.type=null;}
+ let protectedRound=false, duelSteps=0;
+ if(result===0){this.draws++;this.emit('🤝 平手！雙方都不移動。','result');}
+ else if(result===-1&&luckyType==='red'){protectedRound=true;this.protected++;this.emit('勇氣紅抵銷本回合電腦勝場，電腦不前進。','equipment');}
+ else{const w=result>0?p:c;w.wins++;const label=(a[0]===a[1])!==(b[0]===b[1])?'豹子通殺':'總點數較大';this.emit(`${w.name} ${label}，本回合獲勝！`,'result');if(w.paused){w.paused=false;this.emit('🅿️ 停車場效果發動，這次勝回合不移動；暫停解除。','warning');}else{let steps=totals[w.id]+w.bonus;w.bonus=0;if(w.exhausted){steps=Math.max(1,Math.floor(steps/2));w.exhausted=false;this.emit('疲勞生效：步數減半，最少1格。','warning');}if(w.turtle){steps=1;w.turtle=false;this.emit('烏龜殼生效：只能前進1格。','warning');}const from=w.distance;this.move(w,steps);duelSteps=w.distance-from;if(!this.over)this.cellEvent(w);}}
+ this.round++;this.activeUsed=false;this.history=this.players.map(x=>x.distance);
+ return {...this.lastDice,protectedRound,duelSteps,events:[...this.events]};}
+}
+const api={LENGTH,GOAL,EQUIPMENT,CHANCES,TILE_TYPES,CELL_KEYS,LUCKY_DICE,compare,coordinate,Game};
+if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.DiceRace=api;
+})(typeof window!=='undefined'?window:globalThis);
+
+</script><script type="module">
+import * as T from 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js';
+import R from 'https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-compat@0.17.3/+esm';
+const {Game,CELL_KEYS,TILE_TYPES,LUCKY_DICE,EQUIPMENT,coordinate}=DiceRace;
+const $=id=>document.getElementById(id), wait=ms=>new Promise(r=>setTimeout(r,ms));let game,busy=false,visual=[0,0],ready=false;
+const colors={start:0xeac16b,plain:0x81b86c,fountain:0x64c7db,fate:0xb69bdc,chance:0xf4b85d,metro:0x73a8cf,swamp:0x77946c,parking:0x9eaab2,door:0xbb81cf,rest:0xe5ad78,rail:0x6fa9c9,return:0x9da4ba,maze:0xc9b7a0,blackhole:0x77649d};
+function sceneFor(id){const el=$(id),scene=new T.Scene();scene.background=new T.Color(id==='view'?0x79beca:0x24454d);const renderer=new T.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFSoftShadowMap;el.append(renderer.domElement);const cam=new T.PerspectiveCamera(43,1,.1,150);scene.add(new T.HemisphereLight(0xfff5dc,0x45616b,2.4));const sun=new T.DirectionalLight(0xffe6ba,3);sun.position.set(8,18,9);sun.castShadow=true;Object.assign(sun.shadow.camera,{left:-15,right:15,top:15,bottom:-15});sun.shadow.mapSize.set(1024,1024);scene.add(sun);new ResizeObserver(()=>{renderer.setSize(el.clientWidth,el.clientHeight,false);cam.aspect=el.clientWidth/el.clientHeight;cam.updateProjectionMatrix()}).observe(el);return {scene,renderer,cam}}
+const B=sceneFor('view'),D=sceneFor('tray');D.cam.position.set(0,12,8);D.cam.lookAt(0,0,0);
+function mesh(parent,geo,color,x,y,z){const m=new T.Mesh(geo,new T.MeshStandardMaterial({color,roughness:.75}));m.position.set(x,y,z);m.castShadow=true;m.receiveShadow=true;parent.add(m);return m}
+const box=(p,x,y,z,w,h,d,c)=>mesh(p,new T.BoxGeometry(w,h,d),c,x,y,z), cyl=(p,x,y,z,r1,r2,h,c)=>mesh(p,new T.CylinderGeometry(r1,r2,h,16),c,x,y,z);
+const sea=box(B.scene,0,-.55,0,100,.3,100,0x4299b3);box(B.scene,0,-.12,0,12.5,.7,12.5,0xd7bd85);box(B.scene,0,.24,0,10,.45,10,0x79a86a);
+const tiles=[];function label(str){const cv=document.createElement('canvas');cv.width=256;cv.height=128;const ctx=cv.getContext('2d');ctx.fillStyle='#173b3d';ctx.font='bold 29px sans-serif';ctx.textAlign='center';ctx.fillText(str,128,70);const tex=new T.CanvasTexture(cv);const m=new T.Mesh(new T.PlaneGeometry(1.14,.57),new T.MeshBasicMaterial({map:tex,transparent:true,depthWrite:false}));m.rotation.x=-Math.PI/2;return m}
+function tree(p,x,z){cyl(p,x,.69,z,.07,.1,.55,0x81563c);mesh(p,new T.ConeGeometry(.29,.65,9),0x287d55,x,1.12,z)}
+for(let i=0;i<36;i++){const k=CELL_KEYS[i],q=coordinate(i),x=(q.c-4.5)*1.22,z=(q.r-4.5)*1.22;const g=new T.Group();g.position.set(x,0,z);g.userData.cell=i;B.scene.add(g);const tile=box(g,0,.35,0,1.16,.38,1.16,colors[k]);tile.userData.cell=i;tiles.push(tile);const l=label(i+' '+TILE_TYPES[k].name);l.position.set(0,.55,.30);g.add(l);
+if(k==='plain'){tree(g,0,-.22)}else if(k==='fountain'){cyl(g,0,.64,-.2,.32,.35,.18,0xe9e7d3);cyl(g,0,.76,-.2,.25,.25,.06,0x369ec9);cyl(g,0,.91,-.2,.04,.08,.35,0xf0f2d9)}else if(k==='door'||k==='blackhole'){const m=mesh(g,new T.TorusGeometry(.27,.075,10,24),k==='door'?0xffd775:0x34274f,0,.89,-.2)}else if(k==='maze'){for(let j=-1;j<=1;j++)box(g,j*.22,.7,-.25,.1,.3,.5,0x5d7956)}else if(k==='swamp'){cyl(g,0,.56,-.2,.33,.33,.04,0x3e7770)}else if(k==='start'){cyl(g,0,1,-.2,.15,.23,.9,0xf9eee0);cyl(g,0,1.49,-.2,.22,.22,.18,0xd95b42)}else{box(g,0,.74,-.23,.48,.38,.4,k==='chance'?0xe5a533:0xf1e9d4);box(g,0,.98,-.23,.56,.12,.48,colors[k])}}
+for(let i=0;i<14;i++){const a=i*2.4;tree(B.scene,Math.cos(a)*(2+i%3*.55),Math.sin(a)*(2+i%3*.55))}
+cyl(B.scene,0,.65,0,1.2,1.5,.65,0x9b9976);cyl(B.scene,0,2,0,.43,.65,2.2,0xf7eee0);cyl(B.scene,0,2.5,0,.49,.52,.3,0xd55743);cyl(B.scene,0,3.25,0,.5,.5,.45,0xffd36c);mesh(B.scene,new T.ConeGeometry(.67,.55,16),0xc94d3e,0,3.75,0);
+const tokens=[0xf18b35,0x398ddd].map((color,i)=>{const g=new T.Group();B.scene.add(g);cyl(g,0,.09,0,.22,.26,.18,color);mesh(g,new T.SphereGeometry(.22,16,12),color,0,.39,0);mesh(g,new T.SphereGeometry(.17,16,12),i?0xc6eaff:0xffdbad,0,.69,0);return g});
+let az=.65,el=.88,dist=20;function camera(){B.cam.position.set(Math.sin(az)*Math.cos(el)*dist,Math.sin(el)*dist,Math.cos(az)*Math.cos(el)*dist);B.cam.lookAt(0,.4,0)}camera();$('resetCam').onclick=()=>{az=.65;el=.88;dist=20;camera()};const pointers=new Map();let moved=false;const cv=B.renderer.domElement;cv.onpointerdown=e=>{pointers.set(e.pointerId,[e.clientX,e.clientY]);cv.setPointerCapture(e.pointerId);moved=false};cv.onpointermove=e=>{if(!pointers.has(e.pointerId))return;const old=pointers.get(e.pointerId),dx=e.clientX-old[0],dy=e.clientY-old[1];if(Math.abs(dx)+Math.abs(dy)>2)moved=true;if(pointers.size===2){const other=[...pointers].find(([id])=>id!==e.pointerId)[1];dist=Math.max(10,Math.min(32,dist+(Math.hypot(old[0]-other[0],old[1]-other[1])-Math.hypot(e.clientX-other[0],e.clientY-other[1]))*.035))}else{az-=dx*.008;el=Math.max(.35,Math.min(1.45,el+dy*.008))}pointers.set(e.pointerId,[e.clientX,e.clientY]);camera()};cv.onpointerup=e=>{pointers.delete(e.pointerId);if(moved)return;const rect=cv.getBoundingClientRect(),ray=new T.Raycaster();ray.setFromCamera(new T.Vector2((e.clientX-rect.left)/rect.width*2-1,-(e.clientY-rect.top)/rect.height*2+1),B.cam);const hit=ray.intersectObjects(tiles)[0];if(hit){const i=hit.object.userData.cell,t=TILE_TYPES[CELL_KEYS[i]];$('tile').textContent='第 '+i+' 格｜'+t.name+'：'+t.desc}};cv.onpointercancel=e=>pointers.delete(e.pointerId);cv.onwheel=e=>{e.preventDefault();dist=Math.max(10,Math.min(32,dist+e.deltaY*.015));camera()};
+function pos(){visual.forEach((v,i)=>{const q=coordinate(v%36);tokens[i].position.set((q.c-4.5)*1.22+(i? .27:-.27),.55,(q.r-4.5)*1.22-.12)})}pos();
+const pipsets={1:[4],2:[0,8],3:[0,4,8],4:[0,2,6,8],5:[0,2,4,6,8],6:[0,2,3,5,6,8]},normals=[new T.Vector3(1,0,0),new T.Vector3(-1,0,0),new T.Vector3(0,1,0),new T.Vector3(0,-1,0),new T.Vector3(0,0,1),new T.Vector3(0,0,-1)],faces=[3,4,1,6,2,5];
+function face(n){const c=document.createElement('canvas');c.width=c.height=128;const ctx=c.getContext('2d');ctx.fillStyle='#fff6df';ctx.fillRect(0,0,128,128);ctx.fillStyle=n===1?'#c72d35':'#263b45';for(const i of pipsets[n]){ctx.beginPath();ctx.arc(30+i%3*34,30+Math.floor(i/3)*34,9,0,Math.PI*2);ctx.fill()}return new T.MeshStandardMaterial({map:new T.CanvasTexture(c),roughness:.45})}
+box(D.scene,0,-.15,0,10,.3,5,0x926c49);for(const x of [-5,5])box(D.scene,x,.35,0,.18,.7,5,0xd1a76b);for(const z of [-2.5,2.5])box(D.scene,0,.35,z,10,.7,.18,0xd1a76b);
+let world,bodies=[],rolling=false;const dice=Array.from({length:4},(_,i)=>{const m=new T.Mesh(new T.BoxGeometry(.85,.85,.85),faces.map(face));m.castShadow=true;D.scene.add(m);m.position.set(-3.3+i*2.2,.425,0);return m});
+async function init(){await R.init();world=new R.World({x:0,y:-9.81,z:0});const fixed=(x,y,z,a,b,c)=>{const body=world.createRigidBody(R.RigidBodyDesc.fixed().setTranslation(x,y,z));world.createCollider(R.ColliderDesc.cuboid(a,b,c).setFriction(.65).setRestitution(.32),body)};fixed(0,-.15,0,5,.15,2.5);for(const x of [-5,5])fixed(x,1.5,0,.1,1.5,2.5);for(const z of [-2.5,2.5])fixed(0,1.5,z,5,1.5,.1);fixed(0,1.5,0,.06,1.5,2.5);ready=true;$('start').disabled=false;$('load').textContent='3D 引擎已就緒'}
+async function throwDice(values){for(const b of bodies)world.removeRigidBody(b);bodies=dice.map((m,i)=>{const b=world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(-3.5+i*2.3,2.2+i%2*.4,0).setLinearDamping(.25).setAngularDamping(.45).setCcdEnabled(true));world.createCollider(R.ColliderDesc.cuboid(.425,.425,.425).setFriction(.65).setRestitution(.4),b);b.setLinvel({x:(Math.random()-.5)*2,y:1,z:(Math.random()-.5)*3},true);b.setAngvel({x:5+Math.random()*6,y:3+Math.random()*5,z:4+Math.random()*5},true);return b});rolling=true;await wait(2600);rolling=false;const start=dice.map(m=>({p:m.position.clone(),q:m.quaternion.clone()})),end=values.map(n=>new T.Quaternion().setFromUnitVectors(normals[faces.indexOf(n)],new T.Vector3(0,1,0)));for(let i=1;i<=20;i++){const t=i/20;dice.forEach((m,j)=>{m.position.lerpVectors(start[j].p,new T.Vector3(-3.3+j*2.2,.425,0),t);m.quaternion.slerpQuaternions(start[j].q,end[j],t)});await wait(20)}}
+let last=performance.now(),acc=0;function frame(now){requestAnimationFrame(frame);if(rolling&&world){acc+=Math.min(.05,(now-last)/1000);while(acc>=1/60){world.step();acc-=1/60}bodies.forEach((b,i)=>{dice[i].position.copy(b.translation());dice[i].quaternion.copy(b.rotation())})}else acc=0;last=now;B.renderer.render(B.scene,B.cam);D.renderer.render(D.scene,D.cam)}requestAnimationFrame(frame);
+for(const [id,v] of Object.entries(LUCKY_DICE))$('luck').add(new Option(v.name+'｜'+v.rounds+'回合',id));
+function update(){if(!game)return;game.players.forEach((p,i)=>{$('p'+i).replaceChildren();const title=document.createElement('strong');title.textContent=p.name+'｜'+p.distance+'/72 格';const bar=document.createElement('progress');bar.max=72;bar.value=p.distance;$('p'+i).append(title,bar)});$('roll').disabled=busy||game.over;$('start').disabled=busy||!ready;const p=game.players[0];$('status').textContent='第 '+game.round+' 回合｜'+(p.luckyDice.rounds?LUCKY_DICE[p.luckyDice.type].name+' 剩 '+p.luckyDice.rounds+' 回合':'無幸運骰子')+'｜'+[p.paused?'停車暫停':'',p.bonus?'休息加成 +'+p.bonus:'',p.exhausted?'疲勞':'',p.turtle?'烏龜殼':'',p.luckyGod?'下回合 +3':''].filter(Boolean).join('、');$('bag').replaceChildren();for(const id of new Set(p.equipment)){const e=EQUIPMENT.find(x=>x.id===id),b=document.createElement('button');b.textContent=e.name+' ×'+p.equipment.filter(x=>x===id).length;b.title=e.desc;b.disabled=busy||game.over||game.activeUsed||e.type!=='active';b.onclick=async()=>{busy=true;update();try{game.events=[];if(game.useActive(0,id))await events(game.events)}finally{busy=false;update()}};$('bag').append(b)}}
+async function events(es){for(const e of es){const p=document.createElement('p');p.textContent=e.text;$('log').prepend(p);if(e.type==='move'){const dir=Math.sign(e.to-e.from);if(dir)for(let n=e.from+dir;dir>0?n<=e.to:n>=e.to;n+=dir){visual[e.mover]=n;pos();await wait(110)}}else if(e.type==='teleport'){visual=[...e.positions];pos();await wait(300)}if(['tile','chance','wish','warning','finish'].includes(e.type)){$('result').textContent=e.text;await wait(e.type==='finish'?5000:3000)}}visual=game.players.map(p=>p.distance);pos()}
+$('start').onclick=()=>{if(busy)return;game=new Game($('name').value.trim()||$('character').selectedOptions[0].textContent,Math.random,$('luck').value);tokens[0].children[0].material.color.set({fox:0xf18b35,pikachu:0xf6d83e,mario:0xe04b40}[$('character').value]);visual=[0,0];pos();$('log').replaceChildren();$('dice').textContent='等待擲骰';$('result').textContent='冒險啟程！';update()};
+$('roll').onclick=async()=>{if(!game||busy||game.over)return;busy=true;update();try{const r=game.play();$('result').textContent='雙骰對決中…';await throwDice([...r.a,...r.b]);$('dice').textContent='玩家 '+r.a.join(' + ')+'｜藍寶 '+r.b.join(' + ');$('result').textContent=r.protectedRound?'勇氣紅保護':r.result===0?'平手':r.result>0?'玩家勝出':'藍寶勝出';await events(r.events);if(game.over)$('result').textContent='🏆 '+game.players[game.winner].name+' 完成兩圈！'}catch(e){console.error(e);$('result').textContent='發生錯誤，請開始新冒險';game.over=true}finally{busy=false;update()}};
+init().catch(e=>{$('load').textContent='引擎載入失敗，請重新整理或返回原版';console.error(e)});
+</script><script>window.addEventListener('error',()=>{const e=document.getElementById('load');if(e&&e.textContent.includes('載入 3D'))e.textContent='引擎載入失敗，請確認網路或返回原版'});</script></html>
